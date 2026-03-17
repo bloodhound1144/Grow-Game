@@ -1,0 +1,537 @@
+import pygame
+import sys
+import random
+import math
+
+pygame.init()
+
+WIDTH, HEIGHT = 1000, 700
+screen = pygame.display.set_mode((WIDTH, HEIGHT))
+pygame.display.set_caption("Cosmic Evolver – 100 Entities")
+clock = pygame.time.Clock()
+
+font = pygame.font.SysFont("Arial", 24)
+small_font = pygame.font.SysFont("Arial", 18)
+big_font = pygame.font.SysFont("Arial", 48, bold=True)
+
+# ────────────────────────────────────────────────
+NUM_LEVELS = 100
+WORLD_WIDTH = 4000
+WORLD_HEIGHT = 3000
+
+arena_radius = 900.0
+previous_arenas = []  # list of (radius, color) tuples for old levels
+base_threshold = 8.0
+growth_factor = 1.0
+thresholds = [base_threshold]
+for i in range(1, NUM_LEVELS):
+    thresholds.append(round(thresholds[-1] * growth_factor))
+
+base_arena = 600
+arena_growth = 1.65
+arena_radii = [base_arena * (arena_growth ** i) for i in range(NUM_LEVELS)]
+
+# Physical scale names & abbreviations (displayed in UI)
+scale_tiers = [
+    ("Planck length", "ℓₚ", 1e-35),      # m
+    ("Femtometer", "fm", 1e-15),
+    ("Picometer", "pm", 1e-12),
+    ("Nanometer", "nm", 1e-9),
+    ("Micrometer", "μm", 1e-6),
+    ("Millimeter", "mm", 1e-3),
+    ("Meter", "m", 1.0),
+    ("Kilometer", "km", 1e3),
+    ("Astronomical Unit", "AU", 1.496e11),
+    ("Light-year", "ly", 9.461e15),
+    ("Kiloparsec", "kpc", 3.086e19),
+    ("Megaparsec", "Mpc", 3.086e22),
+    ("Gigaparsec", "Gpc", 3.086e25),
+    ("Universe-scale", "U", 8.8e26)     # ~ observable universe diameter
+]
+
+zoom_start = 1.0
+zooms = [zoom_start * (0.93 ** i) for i in range(NUM_LEVELS)]
+
+entity_names = [
+    "Quark", "Gluon", "Up Quark", "Down Quark", "Proton", "Neutron", "Hydrogen Atom",
+    "Helium Nucleus", "Simple Molecule", "Amino Acid", "Protein Chain", "Virus Capsid",
+    "Prokaryote Cell", "Eukaryote Cell", "Multicellular Organism", "Simple Animal",
+    "Fish-like Creature", "Land Vertebrate", "Mammal", "Sapient Being",
+    "Planetary Consciousness", "Gaia Mind", "Star Child", "Solar Deity", "Nebula Weaver",
+    "Galactic Core", "Supercluster Sovereign", "Cosmic Web Architect", "Void Singer",
+    "Inflation Seed", "False Vacuum Lord", "Brane Sovereign", "String Symphony",
+    "Multiverse Echo", "Eternal Recurrence", "Boltzmann God", "Heat Death Witness",
+    "Big Rip Harbinger", "Planck-scale Oracle", "Quantum Foam Dreamer", "Singularity Avatar"
+] + [f"Transcendent Entity {i}" for i in range(21, 100)]
+
+shapes_progression = ["circle", "triangle", "square", "pentagon", "hexagon", "heptagon", "octagon", "star5", "star7", "spiral"] * 10
+
+def get_shape_for_stage(stage):
+    return shapes_progression[stage % len(shapes_progression)]
+
+def get_scale_for_radius(radius):
+    if radius < 10:
+        return "Planck length", "ℓₚ", radius * 1e35
+    elif radius < 100:
+        return "Femtometer", "fm", radius * 1e15
+    elif radius < 1000:
+        return "Picometer", "pm", radius * 1e12
+    elif radius < 1e4:
+        return "Nanometer", "nm", radius * 1e9
+    elif radius < 1e6:
+        return "Micrometer", "μm", radius * 1e6
+    elif radius < 1e9:
+        return "Meter", "m", radius
+    elif radius < 1e12:
+        return "Kilometer", "km", radius / 1e3
+    elif radius < 1e15:
+        return "Astronomical Unit", "AU", radius / 1.496e11
+    elif radius < 1e18:
+        return "Light-year", "ly", radius / 9.461e15
+    elif radius < 1e21:
+        return "Kiloparsec", "kpc", radius / 3.086e19
+    elif radius < 1e24:
+        return "Megaparsec", "Mpc", radius / 3.086e22
+    else:
+        return "Gigaparsec", "Gpc", radius / 3.086e25
+
+def get_color_for_stage(stage):
+    hue = 0.0 + 0.9 * (stage / 99.0)
+    lightness = 60 + stage // 3
+    color = pygame.Color(255, 0, 0)
+    color.hsla = (hue * 360, 90, lightness, 100)
+    return color[:3]
+
+def get_name_for_stage(stage):
+    return entity_names[stage % len(entity_names)]
+
+def get_background_color(stage):
+    progress = stage / (NUM_LEVELS - 1)  # 0.0 to 1.0
+
+    if stage < 20:  # Quantum / subatomic: bright electric cyan-purple
+        r = int(30 + 100 * (stage / 20))
+        g = int(80 + 140 * (stage / 20))
+        b = int(180 - 40 * (stage / 20))
+        return (r, g, b)
+
+    elif stage < 40:  # Atomic / molecular: vibrant green → turquoise
+        p = (stage - 20) / 20
+        r = int(50 * (1 - p))
+        g = int(180 + 60 * p)
+        b = int(100 + 80 * p)
+        return (r, g, b)
+
+    elif stage < 60:  # Planetary / stellar: orange-red nebulae
+        p = (stage - 40) / 20
+        r = int(200 + 55 * p)
+        g = int(120 - 80 * p)
+        b = int(40 - 30 * p)
+        return (r, g, b)
+
+    elif stage < 80:  # Galactic / cosmic web: deep purple → magenta voids
+        p = (stage - 60) / 20
+        r = int(120 + 80 * p)
+        g = int(40 + 60 * p)
+        b = int(180 - 40 * p)
+        return (r, g, b)
+
+    else:  # Ultimate void: near-black with faint red/purple glow
+        p = (stage - 80) / 20
+        r = int(20 - 15 * p)
+        g = int(5 - 4 * p)
+        b = int(30 - 25 * p)
+        # Keep a tiny glow
+        r = max(5, r)
+        g = max(1, g)
+        b = max(5, b)
+        return (r, g, b)
+
+stages = [
+    {
+        "name": get_name_for_stage(i),
+        "threshold": thresholds[i],
+        "zoom": zooms[i],
+        "color": get_color_for_stage(i),
+        "shape": get_shape_for_stage(i),
+        "bg_color": get_background_color(i)   # ← new function
+    }
+    for i in range(NUM_LEVELS)
+]
+
+stars = []
+for _ in range(1200):
+    stars.append({
+        "x": random.randint(0, WORLD_WIDTH),
+        "y": random.randint(0, WORLD_HEIGHT),
+        "size": random.uniform(1.0, 3.0),
+        "twinkle_speed": random.uniform(2, 6)
+    })
+
+# Player
+player_x = WORLD_WIDTH // 2
+player_y = WORLD_HEIGHT // 2
+player_radius = 3.0
+player_mass = player_radius ** 2
+total_growth_factor = 1.0
+current_stage = 0
+player_color = stages[0]["color"]
+camera_zoom = zoom_start
+camera_zoom_target = stages[0]["zoom"]
+
+manual_zoom_factor = 1.0   # ← ADD/ENSURE THIS IS HERE (initial value)
+zoom_speed = 1.2
+min_zoom = 0.00001         # very small = zoom way out
+max_zoom = 100.0           # or 1000 if you want more zoom-in range
+
+rotation_angle = 0.0
+pulse_timer = 0.0
+
+food = []
+can_eat_wall = False
+
+def spawn_stage_food():
+    global food, can_eat_wall
+    food.clear()
+    can_eat_wall = False
+    p_size = player_radius
+
+    center_x = WORLD_WIDTH // 2
+    center_y = WORLD_HEIGHT // 2
+    safe_radius = arena_radius - 80
+
+    for _ in range(100 + current_stage * 12):
+        angle = random.uniform(0, 2 * math.pi)
+        dist = random.uniform(80, safe_radius)
+        spawn_x = center_x + math.cos(angle) * dist
+        spawn_y = center_y + math.sin(angle) * dist
+
+        food.append({
+            "radius": random.uniform(1.5, 6.0) if current_stage == 0 else random.uniform(p_size * 0.08, p_size * 0.45),
+            "shape": random.choice(["circle", "triangle", "square"]),
+            "color": random.choice([(160,200,255),(180,220,255),(200,240,255)]),
+            "type": "small",
+            "x": spawn_x,
+            "y": spawn_y
+        })
+
+spawn_stage_food()
+
+def draw_entity(surface, color, center, radius, shape_type, rotation=0, pulse=1.0, outline=False):
+    x, y = center
+    is_player = abs(x - WIDTH//2) < 5 and abs(y - HEIGHT//2) < 5
+    visual_r = radius * (2.4 if is_player else 3.8) * pulse
+    r = int(visual_r)
+    if r < 2:
+        pygame.draw.circle(surface, color, (int(x), int(y)), 1)
+        return
+
+    points = []
+    if shape_type == "circle":
+        pygame.draw.circle(surface, color, (int(x), int(y)), r)
+    elif shape_type in ["triangle", "square", "pentagon", "hexagon", "heptagon", "octagon"]:
+        sides = {"triangle":3,"square":4,"pentagon":5,"hexagon":6,"heptagon":7,"octagon":8}[shape_type]
+        for i in range(sides):
+            a = math.radians(i*360/sides + rotation)
+            points.append((x + r*math.cos(a), y + r*math.sin(a)))
+        pygame.draw.polygon(surface, color, points)
+    elif shape_type.startswith("star"):
+        spikes = 5 if shape_type=="star5" else 7
+        for i in range(spikes*2):
+            a = math.radians(i*180/spikes + rotation)
+            dist = r if i%2==0 else r*0.38
+            points.append((x + dist*math.cos(a), y + dist*math.sin(a)))
+        pygame.draw.polygon(surface, color, points)
+    elif shape_type == "spiral":
+        for i in range(24):
+            a1 = math.radians(i*30 + rotation)
+            rr1 = r * (i/24)*0.9
+            a2 = math.radians((i+1)*30 + rotation)
+            rr2 = r * ((i+1)/24)*0.9
+            pygame.draw.line(surface, color,
+                             (x + rr1*math.cos(a1), y + rr1*math.sin(a1)),
+                             (x + rr2*math.cos(a2), y + rr2*math.sin(a2)),
+                             max(2, int(r/12)))
+    else:
+        pygame.draw.circle(surface, color, (int(x), int(y)), r)
+
+    if outline:
+        pygame.draw.circle(surface, (255,255,255,120), (int(x), int(y)), r+3, 2)
+
+running = True
+evolution_text_timer = 0
+evolution_message = ""
+
+while running:
+    dt = clock.tick(60) / 1000.0
+    rotation_angle += 40 * dt
+    pulse_timer += dt * 2.0
+    pulse_scale = 1.0 + 0.05 * math.sin(pulse_timer * 6)
+
+    for event in pygame.event.get():
+        if event.type == pygame.QUIT or (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE):
+            running = False
+
+    keys = pygame.key.get_pressed()
+    if keys[pygame.K_1]:
+        manual_zoom_factor += zoom_speed * dt  # zoom in
+    if keys[pygame.K_2]:
+        manual_zoom_factor -= zoom_speed * dt  # zoom out
+    manual_zoom_factor = max(min_zoom, min(max_zoom, manual_zoom_factor))
+
+    dx = dy = 0
+    if keys[pygame.K_RIGHT] or keys[pygame.K_d]: dx += 1
+    if keys[pygame.K_LEFT] or keys[pygame.K_a]: dx -= 1
+    if keys[pygame.K_DOWN] or keys[pygame.K_s]: dy += 1
+    if keys[pygame.K_UP] or keys[pygame.K_w]: dy -= 1
+    if dx or dy:
+        length = math.hypot(dx, dy) or 1.0
+        speed = max(4, 400 + player_radius * 200)                       ## CRANK THIS TO SPEED THINGS UP EXAMPLE - (4, 4000 + player_radius * 2000)
+        player_x += (dx / length) * speed * dt
+        player_y += (dy / length) * speed * dt
+
+    dist_from_center = math.hypot(player_x - WORLD_WIDTH//2, player_y - WORLD_HEIGHT//2)
+
+    # Arena clamp
+    if dist_from_center + player_radius > arena_radius:
+        angle = math.atan2(player_y - WORLD_HEIGHT//2, player_x - WORLD_WIDTH//2)
+        player_x = WORLD_WIDTH//2 + math.cos(angle) * (arena_radius - player_radius)
+        player_y = WORLD_HEIGHT//2 + math.sin(angle) * (arena_radius - player_radius)
+
+    # Collision & Eating
+    i = 0
+    while i < len(food):
+        f = food[i]
+        dx = player_x - f["x"]
+        dy = player_y - f["y"]
+        dist_sq = dx * dx + dy * dy
+
+        # Base sum of radii
+        base_sum_r = player_radius + f["radius"]
+
+        # Shared hitbox multiplier — grows with the larger of the two objects
+        larger_radius = max(player_radius, f["radius"])
+        hitbox_mult = 4.0 + (larger_radius / 1) * 5  # increased base & growth          ## CRANK THIS TO SPEED THINGS UP
+
+        # Apply buffer to both
+        collision_buffer = base_sum_r * hitbox_mult
+        collision_dist = base_sum_r + collision_buffer
+        collision_dist_sq = collision_dist ** 2
+
+        if dist_sq < collision_dist_sq:
+            dist = math.sqrt(dist_sq) or 0.001
+
+            if f["type"] == "small":
+                eat_threshold = player_radius * (1.8 + player_radius * 0.0008) 
+                if f["radius"] < eat_threshold:
+                    mass_gain = f["radius"] ** 1 * 0.09
+                    if f["radius"] > player_radius * 0.001:
+                        mass_gain *= 1.002
+                    player_mass += mass_gain
+                    player_radius = math.sqrt(player_mass)
+                    food.pop(i)
+                    continue
+                else:
+                    overlap = collision_dist - dist
+                    push = overlap * 1.1
+                    player_x += (dx / dist) * push
+                    player_y += (dy / dist) * push
+
+        i += 1
+
+    # Solid wall push-back
+    if dist_from_center + player_radius > arena_radius - 10:
+        angle = math.atan2(player_y - WORLD_HEIGHT//2, player_x - WORLD_WIDTH//2)
+        push = (dist_from_center + player_radius - (arena_radius - 10)) * 4.0
+        player_x -= math.cos(angle) * push
+        player_y -= math.sin(angle) * push
+
+    # Unlock wall
+    if not can_eat_wall and player_radius > thresholds[current_stage]:
+        can_eat_wall = True
+        camera_zoom = zooms[current_stage] * 0.22
+        camera_zoom_target = zooms[current_stage] * 0.55
+        evolution_message = "THE WALL IS NOW VULNERABLE!"
+        evolution_text_timer = 180
+
+    # Breakthrough
+    if can_eat_wall and dist_from_center + player_radius > arena_radius - 30:
+        old_color = stages[current_stage]["bg_color"]
+        previous_arenas.append((arena_radius, old_color))
+
+        current_stage += 1
+        if current_stage >= NUM_LEVELS:
+            print("YOU HAVE BECOME THE ABSOLUTE TOTALITY!")
+            running = False
+        else:
+            player_color = stages[current_stage]["color"]
+            evolution_message = f"EXPANDED TO {stages[current_stage]['name'].upper()}"
+            evolution_text_timer = 300
+
+            # Gameplay reset
+            old_mass = player_mass
+            player_mass = max(10, player_mass * 0.06)
+            player_radius = math.sqrt(player_mass)
+
+            # Progressive cumulative display growth
+            if current_stage <= 10:
+                total_growth_factor *= 10 + current_stage * 2
+            elif current_stage <= 30:
+                total_growth_factor *= 50 + current_stage * 5
+            else:
+                total_growth_factor *= 200 + current_stage * 10
+
+            player_x = WORLD_WIDTH // 2
+            player_y = WORLD_HEIGHT // 2
+
+            arena_radius = arena_radii[current_stage]
+            spawn_stage_food()
+            camera_zoom = zooms[current_stage] * 0.1  # ← pull back far (tune 0.05–0.2)
+            camera_zoom_target = zooms[current_stage] * 0.4  # settle at medium zoom
+
+            manual_zoom_factor = 1.0
+            can_eat_wall = False
+
+    # Respawn
+    if len(food) < 4:
+        p_size = player_radius
+        batch_size = 1 + current_stage * 0
+        center_x = WORLD_WIDTH // 2
+        center_y = WORLD_HEIGHT // 2
+        safe_radius = max(100, arena_radius - 50)
+
+        for _ in range(batch_size):
+            angle = random.uniform(0, 2 * math.pi)
+            dist = random.uniform(0, safe_radius)
+            spawn_x = center_x + math.cos(angle) * dist
+            spawn_y = center_y + math.sin(angle) * dist
+
+            dist_from_center = math.hypot(spawn_x - center_x, spawn_y - center_y)
+            if dist_from_center > safe_radius:
+                scale = safe_radius / (dist_from_center + 1e-6)
+                spawn_x = center_x + (spawn_x - center_x) * scale
+                spawn_y = center_y + (spawn_y - center_y) * scale
+
+            food.append({
+                "radius": random.uniform(p_size * 0.08, p_size * 0.45),
+                "shape": random.choice(["circle", "triangle", "square"]),
+                "color": random.choice([(160,200,255),(180,220,255),(200,240,255)]),
+                "type": "small",
+                "x": spawn_x,
+                "y": spawn_y
+            })
+
+    # Rendering
+    zoom_diff = camera_zoom_target - camera_zoom
+    camera_zoom += zoom_diff * 5 * dt
+    effective_zoom = camera_zoom * manual_zoom_factor
+
+    # Draw ALL previous arenas as expanding hollow rings (old colors stay visible)
+    for old_radius, old_color in previous_arenas:
+        old_screen_r = (old_radius - player_radius) * effective_zoom
+        old_world_x = WORLD_WIDTH // 2 - player_x
+        old_world_y = WORLD_HEIGHT // 2 - player_y
+        old_screen_x = old_world_x * effective_zoom + WIDTH // 2
+        old_screen_y = old_world_y * effective_zoom + HEIGHT // 2
+
+        # Draw as thick outline ring (not filled) so inner areas remain visible
+        old_color_alpha = (*old_color, 180)  # 180/255 opacity
+        pygame.draw.circle(screen, (255, 255, 255, 60), (int(old_screen_x), int(old_screen_y)),
+                           int(old_screen_r + 8), 20)  # faint white glow
+
+    # Now fill the current (innermost) area with the new background color
+    screen.fill(stages[current_stage]["bg_color"])
+
+    # Rendering
+    zoom_diff = camera_zoom_target - camera_zoom
+    camera_zoom += zoom_diff * 5 * dt
+    effective_zoom = camera_zoom * manual_zoom_factor
+
+    screen.fill(stages[current_stage]["bg_color"])  # ← fill new background FIRST
+
+    # NOW draw previous arenas on top (old colors as outer rings)
+    for old_radius, old_color in previous_arenas:
+        old_screen_r = (old_radius - player_radius) * effective_zoom
+        old_world_x = WORLD_WIDTH // 2 - player_x
+        old_world_y = WORLD_HEIGHT // 2 - player_y
+        old_screen_x = old_world_x * effective_zoom + WIDTH // 2
+        old_screen_y = old_world_y * effective_zoom + HEIGHT // 2
+        pygame.draw.circle(screen, old_color, (int(old_screen_x), int(old_screen_y)), int(old_screen_r), 0)  # filled
+
+    for s in stars:
+        sx = (s["x"] - player_x) * effective_zoom + WIDTH // 2
+        sy = (s["y"] - player_y) * effective_zoom + HEIGHT // 2
+        twinkle = 1.0 + 0.3 * math.sin(pulse_timer * s["twinkle_speed"])
+        size = int(s["size"] * effective_zoom * twinkle)
+        if -10 < sx < WIDTH + 10 and -10 < sy < HEIGHT + 10 and size > 0:
+            star_tint = stages[current_stage]["bg_color"]
+            star_tint = tuple(min(255, c + 120) for c in star_tint)  # brighter version of bg
+            pygame.draw.circle(screen, star_tint, (int(sx), int(sy)), size)
+
+    # Solid wall ring – fixed in world space
+    wall_color = (255, 60, 60) if can_eat_wall else (180, 180, 220)
+    wall_screen_r = (arena_radius - player_radius) * effective_zoom
+
+    # Solid wall ring
+    wall_color = (255, 60, 60) if can_eat_wall else (180, 180, 220)
+    wall_screen_r = (arena_radius - player_radius) * effective_zoom
+    wall_world_x = WORLD_WIDTH // 2 - player_x
+    wall_world_y = WORLD_HEIGHT // 2 - player_y
+    wall_screen_x = wall_world_x * effective_zoom + WIDTH // 2
+    wall_screen_y = wall_world_y * effective_zoom + HEIGHT // 2
+
+    pygame.draw.circle(screen, wall_color, (int(wall_screen_x), int(wall_screen_y)), int(wall_screen_r), 18)
+    thickness = 24 if can_eat_wall else 18
+    glow_color = (255, 100, 100, 120) if can_eat_wall else (180, 180, 220, 80)
+    pygame.draw.circle(screen, glow_color, (int(wall_screen_x), int(wall_screen_y)), int(wall_screen_r + 8),
+                       thickness + 6)
+    if can_eat_wall:
+        pygame.draw.circle(screen, (255, 100, 100, 80), (int(wall_screen_x), int(wall_screen_y)),
+                           int(wall_screen_r + 8), 30)
+
+    for f in food:
+        sx = (f["x"] - player_x) * effective_zoom + WIDTH // 2
+        sy = (f["y"] - player_y) * effective_zoom + HEIGHT // 2
+        if -300 < sx < WIDTH + 300 and -300 < sy < HEIGHT + 300:
+            draw_entity(screen, f["color"], (sx, sy), f["radius"], f["shape"], rotation_angle * 0.6)
+
+    draw_entity(screen, player_color, (WIDTH // 2, HEIGHT // 2), player_radius,
+                stages[current_stage]["shape"], rotation_angle, pulse_scale, outline=True)
+
+    # Scale display – cumulative cosmic scale (always visible)
+    effective_radius = player_radius * total_growth_factor
+    effective_radius = max(effective_radius, 1e-30)
+    scale_name, scale_abbr, value = get_scale_for_radius(effective_radius)
+
+    if value <= 0:
+        scale_text = f"Cosmic Scale: tiny ({scale_name})"
+    else:
+        try:
+            exponent = int(math.floor(math.log10(value)))
+            mantissa = value / (10 ** exponent)
+            scale_text = f"Cosmic Scale (Total): {mantissa:.1f} × 10^{{{exponent}}} {scale_abbr} ({scale_name})"
+        except ValueError:
+            scale_text = f"Cosmic Scale: tiny ({scale_name})"
+
+    scale_surf = small_font.render(scale_text, True, (220, 220, 255))
+    screen.blit(scale_surf, (15, 40))
+
+    # Always-visible UI (moved OUT of the if block)
+    name_text = font.render(f"{stages[current_stage]['name']}  Mass: {int(player_mass):,}", True, (255, 255, 255))
+    screen.blit(name_text, (15, 10))
+
+    zoom_text = small_font.render(f"Zoom: {effective_zoom:.2f}x (1=In 2=Out)", True, (180, 220, 255))
+    screen.blit(zoom_text, (WIDTH - 220, HEIGHT - 35))
+
+    hint = small_font.render("WASD/Arrows • Eat smaller • ESC Quit", True, (200, 200, 220))
+    screen.blit(hint, (WIDTH // 2 - hint.get_width() // 2, HEIGHT - 35))
+
+    # Evolution message only when active
+    if evolution_text_timer > 0:
+        evo = big_font.render(evolution_message, True, (255, 255, 160))
+        screen.blit(evo, evo.get_rect(center=(WIDTH // 2, HEIGHT // 2 - 80)))
+        evolution_text_timer -= 1
+
+    pygame.display.flip()
+
+pygame.quit()
+sys.exit()
